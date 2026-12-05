@@ -1,0 +1,10 @@
+# Pipeline: producer and consumers
+confluent-kafka==2.16.2
+requests==2.34.2
+python-dotenv==1.2.4
+psycopg[binary]==3.3.9
+
+# Dashboard
+streamlit==1.68.0
+pandas==3.1.2
+altair==6.3.0
