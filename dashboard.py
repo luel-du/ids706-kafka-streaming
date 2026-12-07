@@ -14,6 +14,7 @@ import psycopg
 import streamlit as st
 
 from wikistream import config
+from wikistream.anomaly import ALL, WARMUP_MINUTES
 from wikistream.languages import label as language_label
 
 REFRESH_SECONDS = 5
@@ -26,8 +27,10 @@ CHART_HEIGHT = 270
 BLUE, ORANGE, RED = "#257de0", "#f47230", "#ec4647"
 INK, INK_SOFT = "#191919", "#666666"
 GRID, AXIS = "#e7e7e7", "#c2c2c2"
+EXPECTED, EXPECTED_RANGE = "#8a8a8a", "#e9ecf1"
 
 EDITOR_NAMES = {"registered": "Registered users", "bot": "Bots", "anonymous": "Not logged in"}
+KIND_NAMES = {"spike": "▲ Spike", "drop": "▼ Drop"}
 
 
 # --- database ---------------------------------------------------------------
@@ -111,6 +114,25 @@ LARGEST = """
     LIMIT  10
 """
 
+# The anomaly detector's table: its forecast for all languages together.
+FORECAST = """
+    SELECT minute, edits, expected, expected_low, expected_high, kind
+    FROM   wiki.activity_scores
+    WHERE  series = %(all)s
+      AND  minute >= date_trunc('minute', %(anchor)s) - make_interval(mins => %(trend)s)
+      AND  minute <  date_trunc('minute', %(anchor)s)
+    ORDER  BY minute
+"""
+
+UNUSUAL = """
+    SELECT minute, series, edits, bot_edits, expected, deviation, kind
+    FROM   wiki.activity_scores
+    WHERE  kind <> 'normal'
+      AND  minute >= date_trunc('minute', %(anchor)s) - make_interval(mins => %(trend)s)
+    ORDER  BY minute DESC, abs(deviation) DESC
+    LIMIT  10
+"""
+
 
 # --- charts -----------------------------------------------------------------
 
@@ -175,6 +197,62 @@ def edits_per_minute_chart(per_minute, window):
         .add_params(hover)
     )
     return styled(lines + pointer_line, height=CHART_HEIGHT)
+
+
+def forecast_chart(forecast, window):
+    """Actual edits against the model's forecast and expected range, with unusual minutes marked."""
+    data = pd.DataFrame(
+        {
+            "minute": forecast["minute"],
+            "Time (UTC)": forecast["minute"].dt.strftime("%H:%M"),
+            "Actual": forecast["edits"],
+            "Expected": forecast["expected"].round(0),
+            "low": forecast["expected_low"],
+            "high": forecast["expected_high"],
+            "Expected range": [f"{low:,.0f} to {high:,.0f}" for low, high in zip(forecast["expected_low"], forecast["expected_high"])],
+            "flag": forecast["kind"].map(KIND_NAMES),
+        }
+    )  # fmt: skip
+    y = alt.Y("Edits:Q", title="Edits per minute", scale=alt.Scale(zero=False))
+    band = (
+        alt.Chart(data)
+        .mark_area(color=EXPECTED_RANGE)
+        .encode(x=time_axis(window), y=alt.Y("low:Q", title="Edits per minute", scale=alt.Scale(zero=False)), y2="high:Q")
+    )  # fmt: skip
+    lines = (
+        alt.Chart(data)
+        .transform_fold(["Actual", "Expected"], as_=["Line", "Edits"])
+        .mark_line(strokeWidth=2, strokeCap="round", strokeJoin="round")
+        .encode(
+            x=time_axis(window),
+            y=y,
+            color=alt.Color(
+                "Line:N",
+                scale=alt.Scale(domain=["Actual", "Expected"], range=[BLUE, EXPECTED]),
+                legend=alt.Legend(title=None, orient="top"),
+            ),
+            strokeDash=alt.StrokeDash(
+                "Line:N", scale=alt.Scale(domain=["Actual", "Expected"], range=[[1, 0], [5, 4]]), legend=None
+            ),
+        )
+    )
+    # Unusual minutes carry a marker and a word, not colour alone.
+    unusual = alt.Chart(data[data["flag"].notna()]).encode(x=time_axis(window), y=alt.Y("Actual:Q"))
+    markers = unusual.mark_point(shape="diamond", size=130, filled=True, color=RED, stroke="white", strokeWidth=2, opacity=1)
+    words = unusual.mark_text(dy=-16, color=INK, fontSize=12).encode(text="flag:N")
+
+    hover = alt.selection_point(fields=["minute"], nearest=True, on="pointerover", clear="pointerout", empty=False)
+    pointer_line = (
+        alt.Chart(data)
+        .mark_rule(color=AXIS)
+        .encode(
+            x=time_axis(window),
+            opacity=alt.condition(hover, alt.value(1), alt.value(0)),
+            tooltip=["Time (UTC)", alt.Tooltip("Actual:Q", format=","), alt.Tooltip("Expected:Q", format=","), "Expected range"],
+        )
+        .add_params(hover)
+    )  # fmt: skip
+    return styled(band + lines + markers + words + pointer_line, height=CHART_HEIGHT)
 
 
 def bytes_chart(per_minute, window):
@@ -269,6 +347,14 @@ def live_view():
     if len(per_minute):
         per_minute["minute"] = pd.to_datetime(per_minute["minute"], utc=True)
 
+    # The detector's table is read separately: the rest of the page works without it.
+    try:
+        forecast = query(FORECAST, {**params, "all": ALL})
+        unusual = query(UNUSUAL, params)
+        forecast["minute"] = pd.to_datetime(forecast["minute"], utc=True)
+    except psycopg.Error:
+        forecast = unusual = None
+
     # Fixed x domain for the time charts: the 30 completed minutes before the
     # current one, padded by half a minute. ISO strings, because a numeric
     # domain does not render correctly on a UTC scale.
@@ -343,6 +429,39 @@ def live_view():
         editors["share"] = editors["edits"] / editors["edits"].sum()
         st.altair_chart(ranked_bars(editors, "share", ".0%", "Editor"), width="stretch")
 
+    # --- anomaly detection ---
+    left, right = st.columns([3, 2])
+    with left.container(border=True, height="stretch"):
+        st.subheader("Expected and actual activity")
+        st.caption(
+            f"All languages, last {TREND_MINUTES} minutes. The anomaly detector forecasts each minute; "
+            "the shaded band is the range it expects."
+        )
+        if forecast is not None and len(forecast):
+            st.altair_chart(forecast_chart(forecast, window), width="stretch")
+        else:
+            st.info(f"The detector starts scoring after {WARMUP_MINUTES} full minutes of data.")
+    with right.container(border=True, height="stretch"):
+        st.subheader("Unusual minutes")
+        st.caption(f"Languages whose activity left the expected range in the last {TREND_MINUTES} minutes.")
+        if unusual is not None and len(unusual):
+            st.dataframe(
+                pd.DataFrame(
+                    {
+                        "Time (UTC)": pd.to_datetime(unusual["minute"], utc=True).dt.strftime("%H:%M"),
+                        "Language": ["All languages" if s == ALL else language_label(s) for s in unusual["series"]],
+                        "Change": unusual["kind"].map(KIND_NAMES),
+                        "Edits": unusual["edits"],
+                        "Expected": unusual["expected"].round(0).astype(int),
+                        "By bots": [f"{bots / edits:.0%}" if edits else "–" for bots, edits in zip(unusual["bot_edits"], unusual["edits"])],
+                    }
+                ),
+                hide_index=True,
+                width="stretch",
+            )  # fmt: skip
+        else:
+            st.info("Nothing unusual.")
+
     # --- largest changes ---
     with st.container(border=True):
         st.subheader("Largest changes to articles")
@@ -378,6 +497,21 @@ def live_view():
                         "By bots": per_minute["bot_edits"],
                         "Bytes added": per_minute["bytes_added"],
                         "Bytes removed": per_minute["bytes_removed"],
+                    }
+                ).iloc[::-1],
+                hide_index=True,
+                width="stretch",
+            )
+        if forecast is not None and len(forecast):
+            st.dataframe(
+                pd.DataFrame(
+                    {
+                        "Minute (UTC)": forecast["minute"].dt.strftime("%H:%M"),
+                        "Edits": forecast["edits"],
+                        "Expected": forecast["expected"].round(0).astype(int),
+                        "Expected from": forecast["expected_low"].round(0).astype(int),
+                        "Expected to": forecast["expected_high"].round(0).astype(int),
+                        "Verdict": forecast["kind"],
                     }
                 ).iloc[::-1],
                 hide_index=True,

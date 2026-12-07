@@ -1,4 +1,4 @@
-# Wikipedia edits pipeline: Kafka, PostgreSQL and the four Python services.
+# Wikipedia edits pipeline: Kafka, PostgreSQL and the five Python services.
 #
 #   docker compose up -d --build     start
 #   docker compose down              stop; the database is kept
@@ -9,7 +9,7 @@
 
 name: wikistream
 
-# Shared by the four Python services. On the Compose network Kafka is
+# Shared by the five Python services. On the Compose network Kafka is
 # kafka:29092 and the database is db:5432.
 x-app: &app
   build: .
@@ -119,6 +119,16 @@ services:
   processor:
     <<: *app
     command: ["python", "processor.py"]
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      db:
+        condition: service_healthy
+
+  # Consumer group wiki-anomaly-detector: topic -> table wiki.activity_scores.
+  detector:
+    <<: *app
+    command: ["python", "anomaly_detector.py"]
     depends_on:
       kafka-init:
         condition: service_completed_successfully

@@ -2,7 +2,7 @@
 
 from datetime import datetime, timezone
 
-from wikistream.windows import MinuteTotals, minute_of
+from wikistream.windows import CompleteMinutes, MinuteTotals, minute_of
 
 
 def event(time, language="en", change=100, change_type="edit", editor="registered"):
@@ -65,3 +65,54 @@ def test_take_starts_again_from_zero():
     # Later events of the same minute are handed over as a new amount to add.
     totals.add(event("2026-12-05T17:00:50Z"))
     assert totals.take()[0]["edits"] == 1
+
+
+def at(minute, second=0):
+    return datetime(2026, 12, 5, 17, minute, second, tzinfo=timezone.utc)
+
+
+def test_a_minute_is_released_only_when_every_partition_has_passed_it():
+    windows = CompleteMinutes(grace_seconds=10)
+    windows.assign([0, 1])
+    windows.add(0, event("2026-12-05T17:00:30Z"))
+    windows.add(0, event("2026-12-05T17:01:20Z"))  # partition 0 is past 17:00
+    assert windows.take() == []  # partition 1 has delivered nothing yet
+
+    windows.add(1, event("2026-12-05T17:00:50Z", language="fr", editor="bot"))
+    assert windows.take() == []  # partition 1 is still inside 17:00
+
+    windows.add(1, event("2026-12-05T17:01:15Z", language="fr"))
+    assert windows.take() == [(at(0), {"en": [1, 0], "fr": [1, 1]}, False)]
+
+
+def test_a_minute_between_two_others_is_whole():
+    windows = CompleteMinutes(grace_seconds=10)
+    windows.assign([0])
+    for time in ("17:00:30", "17:01:10", "17:01:40", "17:02:20", "17:03:15"):
+        windows.add(0, event(f"2026-12-05T{time}Z"))
+
+    released = windows.take()
+    assert [(minute, whole) for minute, _, whole in released] == [(at(0), False), (at(1), True), (at(2), True)]
+    assert released[1][1] == {"en": [2, 0]}
+
+
+def test_minutes_next_to_a_gap_are_not_whole():
+    windows = CompleteMinutes(grace_seconds=10)
+    windows.assign([0])
+    for time in ("17:00:30", "17:01:30", "17:02:30", "17:08:30", "17:09:30", "17:10:30", "17:11:30"):
+        windows.add(0, event(f"2026-12-05T{time}Z"))
+
+    whole = {minute: flag for minute, _, flag in windows.take()}
+    assert whole == {at(0): False, at(1): True, at(2): False, at(8): False, at(9): True, at(10): True}
+
+
+def test_an_event_for_a_released_minute_is_late():
+    windows = CompleteMinutes(grace_seconds=10)
+    windows.assign([0])
+    windows.add(0, event("2026-12-05T17:00:30Z"))
+    windows.add(0, event("2026-12-05T17:01:30Z"))
+    windows.take()
+
+    windows.add(0, event("2026-12-05T17:00:59Z"))
+    assert windows.late == 1
+    assert at(0) not in windows.pending

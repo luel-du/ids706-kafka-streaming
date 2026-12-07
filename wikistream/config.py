@@ -23,6 +23,7 @@ EDITS_TOPIC = setting("KAFKA_TOPIC", "wiki-edits")
 # One group per consumer, so each receives every event.
 DB_WRITER_GROUP = "wiki-db-writer"
 PROCESSOR_GROUP = "wiki-minute-totals"
+DETECTOR_GROUP = "wiki-anomaly-detector"
 
 # PostgreSQL. Default: the container from docker-compose.yml, reached from the host.
 DATABASE_URL = setting("DATABASE_URL", "postgresql://postgres:postgres@localhost:5434/wikistream")

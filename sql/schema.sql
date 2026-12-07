@@ -34,3 +34,19 @@ CREATE TABLE IF NOT EXISTS wiki.edits_per_minute (
     updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (minute, language)
 );
+
+-- One row per scored minute and series, written by anomaly_detector.py.
+-- series is a language code, or '*' for all languages together.
+CREATE TABLE IF NOT EXISTS wiki.activity_scores (
+    minute        TIMESTAMPTZ NOT NULL,
+    series        TEXT        NOT NULL,
+    edits         INTEGER     NOT NULL,
+    bot_edits     INTEGER     NOT NULL,
+    expected      REAL        NOT NULL,   -- the model's forecast for this minute
+    expected_low  REAL        NOT NULL,   -- outside this range a minute is unusual
+    expected_high REAL        NOT NULL,
+    deviation     REAL        NOT NULL,   -- distance from the forecast, in typical deviations
+    kind          TEXT        NOT NULL CHECK (kind IN ('normal', 'spike', 'drop')),
+    scored_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (minute, series)
+);

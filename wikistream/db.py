@@ -37,11 +37,12 @@ def ensure_schema(conn):
 
 
 def delete_old_rows(conn, hours):
-    """Delete rows older than `hours` from both tables. 0 keeps everything."""
+    """Delete rows older than `hours` from every table. 0 keeps everything."""
     if hours <= 0:
         return 0
     with conn.transaction():
         cutoff = f"now() - interval '{int(hours)} hours'"
         deleted = conn.execute(f"DELETE FROM wiki.edits WHERE event_time < {cutoff}").rowcount
         conn.execute(f"DELETE FROM wiki.edits_per_minute WHERE minute < {cutoff}")
+        conn.execute(f"DELETE FROM wiki.activity_scores WHERE minute < {cutoff}")
     return deleted
