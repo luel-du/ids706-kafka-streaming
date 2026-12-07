@@ -1,6 +1,6 @@
 # Wikipedia Live Edits
 
-**Live dashboard:** _link to be added once the dashboard is deployed_
+**Live dashboard:** https://wiki-kafka-streaming.streamlit.app/
 
 [![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![Apache Kafka](https://img.shields.io/badge/Apache%20Kafka-4.1-231F20?logo=apachekafka&logoColor=white)](https://kafka.apache.org/)
@@ -98,6 +98,12 @@ Configuration is optional. To change ports, the database or the retention period
 pip install -r requirements-dev.txt
 pytest
 ```
+
+## Deployment
+
+The public dashboard runs on Streamlit Community Cloud and reads a hosted PostgreSQL database on Supabase. Setting `DATABASE_URL` in `.env` makes the pipeline write to that database instead of the local container.
+
+The dashboard is live while the pipeline is running. At other times it shows the last data collected.
 
 ## Results
 
