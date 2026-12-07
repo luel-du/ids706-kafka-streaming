@@ -44,7 +44,7 @@ User names are not stored.
 ## Architecture
 
 ```mermaid
-flowchart LR
+flowchart TB
     W["Wikimedia EventStreams<br/>live feed of changes"] --> P["producer.py<br/>keeps Wikipedia edits"]
     P -->|"key = language"| T[("Kafka topic<br/>wiki-edits<br/>3 partitions")]
     T -->|"group wiki-db-writer"| C["db_consumer.py<br/>stores every event"]
