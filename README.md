@@ -83,6 +83,8 @@ The database keeps the last six hours. The database consumer deletes older rows 
 
 Every scored minute is stored with its count, forecast, expected range and verdict. The dashboard plots the forecast against the actual count and lists the unusual minutes.
 
+![Expected and actual activity, and the unusual minutes](docs/anomaly-detection.png)
+
 ### Evaluation
 
 `evaluate_detector.py` replays past edits from Wikimedia's feed history through the same code:
