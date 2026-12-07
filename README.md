@@ -152,6 +152,8 @@ pytest
 
 The public dashboard runs on Streamlit Community Cloud and reads a hosted PostgreSQL database on Supabase. Setting `DATABASE_URL` in `.env` makes the pipeline write to that database instead of the local container.
 
+The pipeline runs in Docker, on any machine or on GitHub Actions through the `Run pipeline` workflow, which reads `DATABASE_URL` from the repository secrets.
+
 The dashboard is live while the pipeline is running. At other times it shows the last data collected.
 
 ## Results
@@ -189,4 +191,5 @@ The figures on the data cover ten minutes and vary with the time of day and the 
 | `wikistream/` | Shared code: settings, event format, per-minute totals, database helpers |
 | `sql/schema.sql` | Table definitions |
 | `docker-compose.yml`, `Dockerfile` | Kafka, Kafka UI, PostgreSQL and the five Python services |
+| `.github/workflows/pipeline.yml` | Runs the pipeline on GitHub Actions |
 | `tests/` | Unit tests |

@@ -1,0 +1,102 @@
+name: Run pipeline
+
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: Minutes to run (345 at most)
+        type: number
+        default: 345
+
+# One pipeline at a time: a second run waits for the first to finish.
+concurrency:
+  group: pipeline
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  pipeline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      WIKIMEDIA_USER_AGENT: ${{ vars.WIKIMEDIA_USER_AGENT }}
+      MINUTES: ${{ inputs.minutes }}
+      # Seconds since the newest stored edit.
+      EDIT_AGE: SELECT coalesce(floor(extract(epoch FROM now() - max(event_time))), 999999)::int FROM wiki.edits
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check the database secret
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "::error::The repository secret DATABASE_URL is not set."
+            exit 1
+          fi
+
+      - name: Build
+        run: docker compose build
+
+      # Two pipelines writing to one database would count every edit twice.
+      - name: Check that no other pipeline is writing
+        run: |
+          docker compose up -d --wait db
+          if ! docker compose exec -T db psql "$DATABASE_URL" -tAc "SELECT 1" > /dev/null; then
+            echo "::error::Cannot connect to the database. Check the DATABASE_URL secret."
+            exit 1
+          fi
+
+          for attempt in $(seq 1 12); do
+            # No table yet means nothing is writing.
+            age=$(docker compose exec -T db psql "$DATABASE_URL" -tAc "$EDIT_AGE" 2> /dev/null || echo 999999)
+            if [ "$age" -ge 45 ]; then
+              echo "Newest stored edit is $age s old: no other pipeline is running."
+              exit 0
+            fi
+            echo "Newest stored edit is $age s old; waiting."
+            sleep 15
+          done
+          echo "::error::Another pipeline is writing to the database. Stop it, then run this again."
+          exit 1
+
+      - name: Start the pipeline
+        run: docker compose up -d producer db-consumer processor detector
+
+      - name: Check that edits are arriving
+        run: |
+          for attempt in $(seq 1 18); do
+            sleep 10
+            age=$(docker compose exec -T db psql "$DATABASE_URL" -tAc "$EDIT_AGE" 2> /dev/null || echo 999999)
+            if [ "$age" -lt 30 ]; then
+              echo "Edits are arriving: the newest is $age s old."
+              exit 0
+            fi
+          done
+          docker compose logs --tail 20 producer db-consumer
+          echo "::error::No edits reached the database."
+          exit 1
+
+      - name: Run
+        run: |
+          minutes=${MINUTES%.*}
+          case "$minutes" in "" | *[!0-9]*) minutes=345 ;; esac
+          [ "$minutes" -gt 345 ] && minutes=345
+          echo "Running for $minutes minutes."
+
+          end=$(($(date +%s) + minutes * 60))
+          while [ "$(date +%s)" -lt "$end" ]; do
+            remaining=$((end - $(date +%s)))
+            sleep $((remaining < 300 ? remaining : 300))
+            docker compose logs --no-log-prefix --tail 1 producer detector
+          done
+
+      # The producer stops first so that the consumers finish what it sent.
+      - name: Stop the pipeline
+        if: always()
+        run: |
+          docker compose stop producer || true
+          sleep 10
+          docker compose logs --no-log-prefix --tail 2 producer db-consumer processor detector || true
+          docker compose down --volumes --timeout 30
