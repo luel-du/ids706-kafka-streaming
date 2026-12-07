@@ -28,7 +28,7 @@ PROCESSOR_GROUP = "wiki-minute-totals"
 DATABASE_URL = setting("DATABASE_URL", "postgresql://postgres:postgres@localhost:5434/wikistream")
 
 # Rows older than this are deleted. 0 keeps everything.
-RETENTION_HOURS = int(setting("RETENTION_HOURS", "24"))
+RETENTION_HOURS = int(setting("RETENTION_HOURS", "6"))
 
 # The data source: Wikimedia's public feed of recent changes.
 STREAM_URL = setting("WIKIMEDIA_STREAM_URL", "https://stream.wikimedia.org/v2/stream/recentchange")

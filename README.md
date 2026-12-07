@@ -65,13 +65,17 @@ flowchart LR
 
 The processor writes increments, not totals, so it can restart without resetting a count. If it fails between saving and committing its offsets, up to one second of events can be counted twice.
 
+### Retention
+
+The database keeps the last six hours. The database consumer deletes older rows from both tables every ten minutes, which keeps a continuous stream of about 700,000 events a day within a small hosted database. `RETENTION_HOURS` changes the period; `0` keeps everything.
+
 ## Run locally
 
 Requires Docker.
 
 ```bash
-git clone https://github.com/luel-du/ids706-kafka-streaming.git
-cd ids706-kafka-streaming
+git clone https://github.com/luel-du/wiki-kafka-streaming.git
+cd wiki-kafka-streaming
 docker compose up -d --build
 ```
 
